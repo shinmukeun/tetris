@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>테트리스</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #0f0f1a, #1a1a2e);
+    font-family: 'Segoe UI', 'Malgun Gothic', sans-serif;
+    color: #eee;
+  }
+  .wrap {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+  }
+  canvas {
+    background: #111122;
+    border: 3px solid #444466;
+    border-radius: 6px;
+    display: block;
+  }
+  .side {
+    width: 160px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .panel {
+    background: #1a1a2e;
+    border: 2px solid #444466;
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .panel h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    letter-spacing: 1px;
+    color: #8888cc;
+    text-transform: uppercase;
+  }
+  .stat { font-size: 20px; font-weight: bold; margin-bottom: 6px; }
+  #next {
+    background: #111122;
+    border-radius: 4px;
+    display: block;
+    margin: 0 auto;
+  }
+  .keys {
+    font-size: 12px;
+    line-height: 1.8;
+    color: #aaa;
+  }
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 10px;
+    text-align: center;
+  }
+  .overlay.show { display: flex; }
+  .overlay h1 { font-size: 32px; margin: 0; }
+  .overlay p { color: #aaa; margin: 0; }
+  button {
+    padding: 10px 24px;
+    font-size: 15px;
+    border: none;
+    border-radius: 6px;
+    background: #6c6cff;
+    color: white;
+    cursor: pointer;
+    font-weight: bold;
+  }
+  button:hover { background: #8888ff; }
+  h1.title { font-size: 22px; margin: 0 0 6px; letter-spacing: 2px; color: #ccccff; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div>
+    <h1 class="title">TETRIS</h1>
+    <canvas id="board" width="300" height="600"></canvas>
+  </div>
+  <div class="side">
+    <div class="panel">
+      <h3>Score</h3>
+      <div class="stat" id="score">0</div>
+      <h3>Level</h3>
+      <div class="stat" id="level">1</div>
+      <h3>Lines</h3>
+      <div class="stat" id="lines">0</div>
+    </div>
+    <div class="panel">
+      <h3>Next</h3>
+      <canvas id="next" width="120" height="120"></canvas>
+    </div>
+    <div class="panel keys">
+      <h3>Controls</h3>
+      ← → : 이동<br>
+      ↓ : 소프트 드롭<br>
+      ↑ : 회전<br>
+      Space : 하드 드롭<br>
+      P : 일시정지
+    </div>
+  </div>
+</div>
+
+<div class="overlay show" id="overlay">
+  <h1 id="overlayTitle">TETRIS</h1>
+  <p id="overlayMsg">방향키로 조작하세요</p>
+  <button id="overlayBtn">시작하기</button>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, CELL = 30;
+const ctx = document.getElementById('board').getContext('2d');
+const nctx = document.getElementById('next').getContext('2d');
+const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlayTitle');
+const overlayMsg = document.getElementById('overlayMsg');
+const overlayBtn = document.getElementById('overlayBtn');
+const scoreEl = document.getElementById('score');
+const levelEl = document.getElementById('level');
+const linesEl = document.getElementById('lines');
+
+// box = side length of the square bounding box each shape rotates within
+const SHAPES = {
+  // 1 cell
+  DOT:    { box: 1, cells: [[0,0]] },
+  // 2 cells
+  DOMINO: { box: 2, cells: [[0,0],[1,0]] },
+  // 3 cells
+  TRIO_I: { box: 3, cells: [[0,1],[1,1],[2,1]] },
+  TRIO_L: { box: 2, cells: [[0,0],[0,1],[1,1]] },
+  // 4 cells (classic tetrominoes)
+  I: { box: 4, cells: [[0,1],[1,1],[2,1],[3,1]] },
+  O: { box: 4, cells: [[1,0],[2,0],[1,1],[2,1]] },
+  T: { box: 4, cells: [[1,0],[0,1],[1,1],[2,1]] },
+  S: { box: 4, cells: [[1,0],[2,0],[0,1],[1,1]] },
+  Z: { box: 4, cells: [[0,0],[1,0],[1,1],[2,1]] },
+  J: { box: 4, cells: [[0,0],[0,1],[1,1],[2,1]] },
+  L: { box: 4, cells: [[2,0],[0,1],[1,1],[2,1]] },
+  // 5 cells (pentominoes)
+  I5:    { box: 5, cells: [[0,2],[1,2],[2,2],[3,2],[4,2]] },
+  L5:    { box: 4, cells: [[0,0],[0,1],[0,2],[0,3],[1,3]] },
+  P5:    { box: 3, cells: [[0,0],[1,0],[0,1],[1,1],[0,2]] },
+  T5:    { box: 3, cells: [[0,0],[1,0],[2,0],[1,1],[1,2]] },
+  PLUS5: { box: 3, cells: [[1,0],[0,1],[1,1],[2,1],[1,2]] },
+  U5:    { box: 3, cells: [[0,0],[2,0],[0,1],[1,1],[2,1]] },
+  Z5:    { box: 3, cells: [[0,0],[1,0],[1,1],[1,2],[2,2]] }
+};
+
+const PALETTE = ['#4dd0e1', '#ffd54f', '#ba68c8', '#81c784', '#e57373', '#64b5f6', '#ffb74d', '#f06292', '#a1887f', '#90a4ae'];
+
+function randomColor() {
+  return PALETTE[Math.floor(Math.random() * PALETTE.length)];
+}
+
+function rotateCells(cells, box) {
+  // rotate 90° within an NxN bounding box
+  return cells.map(([x, y, color]) => [box - 1 - y, x, color]);
+}
+
+function spawnX(box) {
+  return Math.floor((COLS - box) / 2);
+}
+
+function newPiece() {
+  const keys = Object.keys(SHAPES);
+  const type = keys[Math.floor(Math.random() * keys.length)];
+  const shape = SHAPES[type];
+  return {
+    type,
+    box: shape.box,
+    cells: shape.cells.map(([x, y]) => [x, y, randomColor()]),
+    x: spawnX(shape.box),
+    y: -1
+  };
+}
+
+let grid, current, next, dropTimer, dropInterval, lastTime;
+let score, level, lines, gameOver, paused, running;
+
+function initGame() {
+  grid = Array.from({length: ROWS}, () => Array(COLS).fill(null));
+  score = 0; level = 1; lines = 0; gameOver = false; paused = false;
+  dropInterval = 1000;
+  current = newPiece();
+  next = newPiece();
+  updateStats();
+}
+
+function updateStats() {
+  scoreEl.textContent = score;
+  levelEl.textContent = level;
+  linesEl.textContent = lines;
+}
+
+function collides(piece, offX, offY, cells) {
+  for (const [cx, cy] of cells) {
+    const x = piece.x + cx + offX;
+    const y = piece.y + cy + offY;
+    if (x < 0 || x >= COLS || y >= ROWS) return true;
+    if (y >= 0 && grid[y][x]) return true;
+  }
+  return false;
+}
+
+function mergePiece() {
+  for (const [cx, cy, color] of current.cells) {
+    const x = current.x + cx;
+    const y = current.y + cy;
+    if (y >= 0) grid[y][x] = color;
+  }
+}
+
+function clearLines() {
+  let cleared = 0;
+  for (let y = ROWS - 1; y >= 0; y--) {
+    if (grid[y].every(c => c)) {
+      grid.splice(y, 1);
+      grid.unshift(Array(COLS).fill(null));
+      cleared++;
+      y++;
+    }
+  }
+  if (cleared > 0) {
+    const points = [0, 100, 300, 500, 800];
+    score += points[cleared] * level;
+    lines += cleared;
+    level = Math.floor(lines / 10) + 1;
+    dropInterval = Math.max(100, 1000 - (level - 1) * 80);
+    updateStats();
+  }
+}
+
+function spawnNext() {
+  current = next;
+  current.x = spawnX(current.box);
+  current.y = -1;
+  next = newPiece();
+  if (collides(current, 0, 0, current.cells)) {
+    endGame();
+  }
+}
+
+function endGame() {
+  gameOver = true;
+  running = false;
+  overlayTitle.textContent = 'GAME OVER';
+  overlayMsg.textContent = `점수: ${score}`;
+  overlayBtn.textContent = '다시 시작';
+  overlay.classList.add('show');
+}
+
+function move(dx) {
+  if (!collides(current, dx, 0, current.cells)) current.x += dx;
+}
+
+function softDrop() {
+  if (!collides(current, 0, 1, current.cells)) {
+    current.y += 1;
+    score += 1;
+    updateStats();
+  } else {
+    lockPiece();
+  }
+}
+
+function hardDrop() {
+  let dist = 0;
+  while (!collides(current, 0, dist + 1, current.cells)) dist++;
+  current.y += dist;
+  score += dist * 2;
+  updateStats();
+  lockPiece();
+}
+
+function lockPiece() {
+  mergePiece();
+  clearLines();
+  spawnNext();
+}
+
+function rotate() {
+  const rotated = rotateCells(current.cells, current.box);
+  const kicks = [0, -1, 1, -2, 2];
+  for (const k of kicks) {
+    if (!collides(current, k, 0, rotated)) {
+      current.cells = rotated;
+      current.x += k;
+      return;
+    }
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, COLS * CELL, ROWS * CELL);
+  // grid background
+  ctx.strokeStyle = '#22223a';
+  for (let x = 0; x <= COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x*CELL, 0); ctx.lineTo(x*CELL, ROWS*CELL); ctx.stroke();
+  }
+  for (let y = 0; y <= ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0, y*CELL); ctx.lineTo(COLS*CELL, y*CELL); ctx.stroke();
+  }
+  // settled blocks
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      if (grid[y][x]) drawCell(ctx, x, y, grid[y][x]);
+    }
+  }
+  // ghost piece
+  let ghostY = 0;
+  while (!collides(current, 0, ghostY + 1, current.cells)) ghostY++;
+  ctx.globalAlpha = 0.25;
+  for (const [cx, cy, color] of current.cells) {
+    const y = current.y + cy + ghostY;
+    if (y >= 0) drawCell(ctx, current.x + cx, y, color);
+  }
+  ctx.globalAlpha = 1;
+  // current piece
+  for (const [cx, cy, color] of current.cells) {
+    const y = current.y + cy;
+    if (y >= 0) drawCell(ctx, current.x + cx, y, color);
+  }
+  // next piece preview
+  nctx.clearRect(0, 0, 120, 120);
+  const pCell = Math.min(24, Math.floor(96 / next.box));
+  const pOffX = (120 - next.box * pCell) / 2;
+  const pOffY = (120 - next.box * pCell) / 2;
+  for (const [cx, cy, color] of next.cells) {
+    nctx.fillStyle = color;
+    nctx.fillRect(pOffX + cx*pCell + 1, pOffY + cy*pCell + 1, pCell - 2, pCell - 2);
+  }
+}
+
+function drawCell(context, x, y, color) {
+  context.fillStyle = color;
+  context.fillRect(x*CELL + 1, y*CELL + 1, CELL - 2, CELL - 2);
+  context.fillStyle = 'rgba(255,255,255,0.15)';
+  context.fillRect(x*CELL + 1, y*CELL + 1, CELL - 2, 6);
+}
+
+function loop(time) {
+  if (!running) return;
+  if (!lastTime) lastTime = time;
+  const delta = time - lastTime;
+  if (!paused && !gameOver) {
+    dropTimer = (dropTimer || 0) + delta;
+    if (dropTimer > dropInterval) {
+      dropTimer = 0;
+      if (!collides(current, 0, 1, current.cells)) {
+        current.y += 1;
+      } else {
+        lockPiece();
+      }
+    }
+    draw();
+  }
+  lastTime = time;
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!running || gameOver) return;
+  if (e.code === 'KeyP') {
+    paused = !paused;
+    return;
+  }
+  if (paused) return;
+  switch (e.code) {
+    case 'ArrowLeft': move(-1); break;
+    case 'ArrowRight': move(1); break;
+    case 'ArrowDown': softDrop(); break;
+    case 'ArrowUp': rotate(); break;
+    case 'Space': e.preventDefault(); hardDrop(); break;
+  }
+  draw();
+});
+
+overlayBtn.addEventListener('click', () => {
+  initGame();
+  overlay.classList.remove('show');
+  running = true;
+  lastTime = null;
+  dropTimer = 0;
+  requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>
